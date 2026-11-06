@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::io;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Edge {
     pub u: usize,
     pub v: usize,
