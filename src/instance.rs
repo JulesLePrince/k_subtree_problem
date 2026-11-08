@@ -9,6 +9,7 @@ pub struct Edge {
 }
 
 pub struct Instance {
+    pub name: String, // file name without path or extension
     pub n: usize, // number of vertices
     pub e: usize, // number of edges
     pub k: usize, // number of nodes to be spanned
@@ -66,7 +67,12 @@ impl Instance {
             }
         }
 
-        Ok(Self {n, e, k, m, edges, node_res, edge_res, adj})
+        let name = file_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        Ok(Self {name, n, e, k, m, edges, node_res, edge_res, adj})
     }
 
     // nodes

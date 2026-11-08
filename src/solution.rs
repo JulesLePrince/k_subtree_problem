@@ -1,17 +1,18 @@
 use crate::instance::*;
 use crate::sparse_set::SparseSet;
+use std::io::{self, Write};
 use std::rc::Rc;
 
 /// A `Solution` can be invalid : Resource constraints may be violated (slack < 0).
 /// It respects these constraints :
 /// - tree structure
- #[derive(Clone)]
+#[derive(Clone)]
 pub struct Solution {
     instance: Rc<Instance>,
-    in_nodes: SparseSet, // Which nodes are part of the solution
-    in_edges: SparseSet, // Which edges are part of the solution
+    in_nodes: SparseSet,  // Which nodes are part of the solution
+    in_edges: SparseSet,  // Which edges are part of the solution
     tree_deg: Vec<usize>, // number of tree edges at v (0 if v not in tree)
-    weight: u64, // sum (w_e) over selected edges
+    weight: u64,          // sum (w_e) over selected edges
     slack: Vec<i64>, // slack[l] = (sum ressource nodes) − (sum ressource edges), < 0 = violated
 }
 
@@ -23,7 +24,7 @@ impl Solution {
             in_edges: SparseSet::new(instance.e),
             tree_deg: vec![0; instance.n],
             weight: 0,
-            slack: vec![0; instance.m]
+            slack: vec![0; instance.m],
         }
     }
 
@@ -68,12 +69,11 @@ impl Solution {
     /// Precondition: `x` is in the tree and tree_deg\[x\] == 1.
     /// Returns the removed edge.
     pub fn remove_leaf(&mut self, x: usize) -> usize {
-        debug_assert!(
-            self.tree_deg[x] == 1,
-            "{x} must be a leaf node of the tree"
-        );
+        debug_assert!(self.tree_deg[x] == 1, "{x} must be a leaf node of the tree");
 
-        let e = self.instance.neighbours(x)
+        let e = self
+            .instance
+            .neighbours(x)
             .iter()
             .map(|&(_, e)| e)
             .find(|&e| self.in_edges.contains(e))
@@ -96,6 +96,36 @@ impl Solution {
             self.slack[l] += edge_res[l] as i64;
         }
 
-        return e
+        return e;
+    }
+
+    pub fn instance(&self) -> &Instance { &self.instance }
+    pub fn weight(&self) -> u64 { self.weight }
+    pub fn slack(&self) -> &[i64] { &self.slack }
+    pub fn size(&self) -> usize { self.in_nodes.len() }
+    pub fn nodes(&self) -> &[usize] { self.in_nodes.as_slice() }
+    pub fn edges(&self) -> &[usize] { self.in_edges.as_slice() }
+    pub fn contains_node(&self, v: usize) -> bool { self.in_nodes.contains(v) }
+    pub fn contains_edge(&self, e: usize) -> bool { self.in_edges.contains(e) }
+    pub fn tree_deg(&self, v: usize) -> usize { self.tree_deg[v] }
+
+    pub fn is_feasible(&self) -> bool {
+        for l in 0..self.instance.m {
+            if self.slack[l] < 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Writes the solution in the required format: the instance name,
+    /// then one line "u v" per selected edge (1-based node ids).
+    pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
+        writeln!(out, "{}", self.instance.name)?;
+        for &e in self.in_edges.as_slice() {
+            let Edge { u, v, .. } = *self.instance.edge(e);
+            writeln!(out, "{} {}", u + 1, v + 1)?;
+        }
+        Ok(())
     }
 }
