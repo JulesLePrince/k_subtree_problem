@@ -1,14 +1,22 @@
-use rand::Rng;
+use rand::{Rng, RngExt};
 use std::rc::Rc;
 
 use super::Construction;
 use crate::instance::Instance;
 use crate::solution::Solution;
 
+/// Greedy construction growing a tree leaf by leaf from each of the `n_roots`
+/// most promising roots, keeping the best tree.
+/// - `alpha == 0`: deterministic, each step adds the best candidate.
+/// - `alpha > 0`: randomized, each step picks at random from the RCL.
 pub struct Greedy {
     pub lambda: f64,    // weight vs resource trade-off
     pub n_roots: usize, // number of roots tried
+    pub alpha: f64,     // degree of randomization: 0 = greedy, 1 = uniform
 }
+
+/// A candidate edge: (would violate a resource, greedy score, edge id).
+type Candidate = (bool, f64, usize);
 
 impl Greedy {
     /// True if adding `e` (bringing in `new` node) would make some slack negative.
@@ -36,6 +44,7 @@ impl Greedy {
 
     /// The `n_roots` most promising roots.
     fn select_roots(&self, inst: &Instance, w_mean: f64, res_mean: &[f64]) -> Vec<usize> {
+        // lower is better
         let root_score = |r: usize| {
             let node_res = inst.node_res(r);
             let own: f64 = (0..inst.m).map(|l| node_res[l] as f64 / res_mean[l]).sum();
@@ -49,16 +58,22 @@ impl Greedy {
 
         let mut roots: Vec<(f64, usize)> = (0..inst.n).map(|r| (root_score(r), r)).collect();
         roots.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        roots
-            .into_iter()
-            .take(self.n_roots)
-            .map(|(_, r)| r)
-            .collect()
+        roots.into_iter().take(self.n_roots).map(|(_, r)| r).collect()
     }
 
-    fn grow(&self, inst: &Rc<Instance>, w_mean: f64, res_mean: &[f64], root: usize) -> Solution {
+    /// Grows a tree from `root` until k nodes or the frontier is empty.
+    /// `pick` chooses the edge to add among the (non-empty) candidates.
+    fn grow(
+        &self,
+        inst: &Rc<Instance>,
+        w_mean: f64,
+        res_mean: &[f64],
+        root: usize,
+        mut pick: impl FnMut(&[Candidate]) -> usize,
+    ) -> Solution {
         let mut sol = Solution::from_root(inst, root);
         let mut frontier: Vec<usize> = vec![]; // candidate edge ids
+        let mut candidates: Vec<Candidate> = vec![];
 
         for &(_, e) in inst.neighbours(root) {
             frontier.push(e);
@@ -71,24 +86,19 @@ impl Greedy {
                 !(sol.contains_node(edge.u) && sol.contains_node(edge.v))
             });
 
-            // Pick the candidate minimizing (violates, score)
-            let best = frontier
-                .iter()
-                .map(|&e| {
-                    let edge = inst.edge(e);
-                    let new = if sol.contains_node(edge.u) {
-                        edge.v
-                    } else {
-                        edge.u
-                    };
-                    let violates = self.violates(&sol, e, new);
-                    (violates, self.score(inst, w_mean, res_mean, e, new), e)
-                })
-                .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-
             // Empty frontier: the root's component has fewer than k nodes
-            let Some((_, _, e)) = best else { break };
-            let new = sol.add_leaf(e);
+            if frontier.is_empty() {
+                break;
+            }
+
+            candidates.clear();
+            candidates.extend(frontier.iter().map(|&e| {
+                let edge = inst.edge(e);
+                let new = if sol.contains_node(edge.u) { edge.v } else { edge.u };
+                (self.violates(&sol, e, new), self.score(inst, w_mean, res_mean, e, new), e)
+            }));
+
+            let new = sol.add_leaf(pick(&candidates));
 
             for &(u, e) in inst.neighbours(new) {
                 if !sol.contains_node(u) {
@@ -101,8 +111,31 @@ impl Greedy {
     }
 }
 
+/// Candidate minimizing (violates, score), ties broken by edge id.
+fn best_candidate(candidates: &[Candidate]) -> usize {
+    candidates
+        .iter()
+        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
+        .expect("pick called with no candidate")
+        .2
+}
+
+/// Random candidate from the RCL: score <= c_min + alpha (c_max − c_min).
+/// The RCL is built within the non-violating candidates if there are any,
+fn rcl_candidate(candidates: &[Candidate], alpha: f64, rng: &mut impl Rng) -> usize {
+    let safe = candidates.iter().any(|c| !c.0);
+    let class = || candidates.iter().filter(move |c| c.0 != safe);
+
+    let c_min = class().map(|c| c.1).fold(f64::INFINITY, f64::min);
+    let c_max = class().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
+    let threshold = c_min + alpha * (c_max - c_min);
+
+    let rcl: Vec<usize> = class().filter(|c| c.1 <= threshold).map(|c| c.2).collect();
+    rcl[rng.random_range(0..rcl.len())]
+}
+
 impl Construction for Greedy {
-    fn construct(&self, inst: &Rc<Instance>, _rng: &mut impl Rng) -> Solution {
+    fn construct(&self, inst: &Rc<Instance>, rng: &mut impl Rng) -> Solution {
         // Normalisation: mean edge weight and mean edge use of each resource
         let w_mean = inst.edges.iter().map(|e| e.w as f64).sum::<f64>() / inst.e as f64;
         let mut res_mean = vec![0.0; inst.m];
@@ -115,11 +148,17 @@ impl Construction for Greedy {
             *r = (*r / inst.e as f64).max(1.0); // avoid dividing by 0
         }
 
-        // Complete feasible trees first, then lowest weight
+        // Grow from each promising root, keep complete feasible trees first, then lowest weight
         let key = |s: &Solution| (s.size() < inst.k, !s.is_feasible(), s.weight());
         self.select_roots(inst, w_mean, &res_mean)
             .into_iter()
-            .map(|r| self.grow(inst, w_mean, &res_mean, r))
+            .map(|r| {
+                if self.alpha > 0.0 {
+                    self.grow(inst, w_mean, &res_mean, r, |c| rcl_candidate(c, self.alpha, rng))
+                } else {
+                    self.grow(inst, w_mean, &res_mean, r, best_candidate)
+                }
+            })
             .min_by_key(key)
             .expect("n_roots must be at least 1")
     }

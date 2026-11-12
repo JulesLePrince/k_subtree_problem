@@ -1,0 +1,4 @@
+max_width = 120
+use_small_heuristics = "Max"
+fn_single_line = true
+edition = "2024"

@@ -13,7 +13,7 @@ pub struct Solution {
     in_edges: SparseSet,  // Which edges are part of the solution
     tree_deg: Vec<usize>, // number of tree edges at v (0 if v not in tree)
     weight: u64,          // sum (w_e) over selected edges
-    slack: Vec<i64>, // slack[l] = (sum ressource nodes) − (sum ressource edges), < 0 = violated
+    slack: Vec<i64>,      // slack[l] = (sum ressource nodes) − (sum ressource edges), < 0 = violated
 }
 
 impl Solution {

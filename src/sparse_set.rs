@@ -5,9 +5,7 @@ pub struct SparseSet {
 }
 
 impl SparseSet {
-    pub fn new(capacity: usize) -> Self {
-        Self { items: Vec::new(), pos: vec![usize::MAX; capacity] }
-    }
+    pub fn new(capacity: usize) -> Self { Self { items: Vec::new(), pos: vec![usize::MAX; capacity] } }
 
     pub fn contains(&self, x: usize) -> bool { self.pos[x] != usize::MAX }
     pub fn len(&self) -> usize { self.items.len() }
