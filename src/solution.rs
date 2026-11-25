@@ -3,7 +3,7 @@ use crate::sparse_set::SparseSet;
 use std::io::{self, Write};
 use std::rc::Rc;
 
-/// A `Solution` can be invalid : Resource constraints may be violated (slack < 0).
+/// A `Solution` can be incomplete or invalid: Resource constraints may be violated (slack < 0).
 /// It respects these constraints :
 /// - tree structure
 #[derive(Clone)]
@@ -108,6 +108,29 @@ impl Solution {
     pub fn contains_node(&self, v: usize) -> bool { self.in_nodes.contains(v) }
     pub fn contains_edge(&self, e: usize) -> bool { self.in_edges.contains(e) }
     pub fn tree_deg(&self, v: usize) -> usize { self.tree_deg[v] }
+
+    /// Nodes of the instance that are not in the tree.
+    pub fn nodes_out(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.instance.n).filter(move |&v| !self.in_nodes.contains(v))
+    }
+
+    /// Edges of the instance that are not in the tree.
+    pub fn edges_out(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.instance.e).filter(move |&e| !self.in_edges.contains(e))
+    }
+
+    /// Edges crossing the cut (tree, rest): exactly one endpoint in the tree,
+    /// i.e. the edges that `add_leaf` accepts. Each such edge is yielded once.
+    /// Cost: O(sum of degrees of the tree nodes) instead of O(|E|).
+    pub fn tree_frontier(&self) -> impl Iterator<Item = usize> + '_ {
+        self.in_nodes.as_slice().iter().flat_map(move |&v| {
+            self.instance
+                .neighbours(v)
+                .iter()
+                .filter(move |&&(w, _)| !self.in_nodes.contains(w))
+                .map(|&(_, e)| e)
+        })
+    }
 
     pub fn is_feasible(&self) -> bool {
         for l in 0..self.instance.m {

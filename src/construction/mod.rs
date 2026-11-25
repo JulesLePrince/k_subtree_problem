@@ -1,3 +1,4 @@
+pub mod beamsearch;
 pub mod greedy;
 use rand::Rng;
 use std::rc::Rc;
