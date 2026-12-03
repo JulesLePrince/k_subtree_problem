@@ -3,6 +3,7 @@ use crate::localsearch::Move;
 use crate::sparse_set::SparseSet;
 
 use std::io::{self, Write};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// Quality of a solution. Lower is better.
@@ -22,7 +23,7 @@ pub struct Solution {
     in_edges: SparseSet,  // Which edges are part of the solution
     tree_deg: Vec<usize>, // number of tree edges at v (0 if v not in tree)
     weight: u64,          // sum (w_e) over selected edges
-    slack: Vec<i64>,      // slack[l] = (sum ressource nodes) − (sum ressource edges), < 0 = violated
+    slack: Vec<i64>,      // slack[l] = (sum ressource nodes) - (sum ressource edges), < 0 = violated
 }
 
 impl Solution {
@@ -30,7 +31,7 @@ impl Solution {
         Self {
             instance: Rc::clone(instance),
             in_nodes: SparseSet::new(instance.n),
-            in_edges: SparseSet::new(instance.e),
+            in_edges: SparseSet::new(instance.p),
             tree_deg: vec![0; instance.n],
             weight: 0,
             slack: vec![0; instance.m],
@@ -143,6 +144,14 @@ impl Solution {
                 self.add_leaf(add_edge); // add_leaf takes the edge; the new node is deduced
             }
             Move::EdgeExchange { remove, insert } => self.swap_edge(remove, insert),
+            Move::NodeSwap { old, add_a, add_b, .. } => {
+                // attach `new` to a, reconnect it to b instead of old, then old is a leaf of a
+                let new = self.add_leaf(add_a);
+                let b = self.instance.edge(add_b).other(new);
+                let old_b = self.tree_neighbours(old).find(|&(y, _)| y == b).expect("old must be adjacent to b").1;
+                self.swap_edge(old_b, add_b);
+                self.remove_leaf(old);
+            }
         }
     }
 
@@ -151,9 +160,8 @@ impl Solution {
         Eval { violation: self.slack.iter().map(|&s| (-s).max(0)).sum(), weight: self.weight as i64 }
     }
 
-    /// Evaluation of the solution after `mv`, computed by delta in O(m)
-    /// (plus O(deg(leaf)) to find the leaf's edge for a `LeafSwap`), without modifying `self`.
-    /// Same preconditions as `apply`; `eval()` after `apply(mv)` must give the same value.
+    /// Eval of the solution after `mv`, without applying it (delta evaluation, O(m)).
+    /// Should always match eval() after apply(mv).
     pub fn eval_after(&self, mv: Move) -> Eval {
         let inst = &self.instance;
         let deficit = |s: i64| (-s).max(0); // violated amount of one resource
@@ -176,7 +184,28 @@ impl Solution {
                 let violation = (0..inst.m).map(|l| deficit(self.slack[l] + r_out[l] as i64 - r_in[l] as i64)).sum();
                 Eval { violation, weight: self.weight as i64 - inst.weight(remove) as i64 + inst.weight(insert) as i64 }
             }
+            Move::NodeSwap { old, new, add_a, add_b } => {
+                // remove old and its two tree edges, add new and add_a, add_b
+                let mut old_edges = self.tree_neighbours(old).map(|(_, e)| e);
+                let (f1, f2) = (old_edges.next().unwrap(), old_edges.next().unwrap());
+                let (r_old, r_new) = (inst.node_res(old), inst.node_res(new));
+                let (r_f1, r_f2, r_a, r_b) = (inst.edge_res(f1), inst.edge_res(f2), inst.edge_res(add_a), inst.edge_res(add_b));
+                let violation = (0..inst.m)
+                    .map(|l| {
+                        deficit(self.slack[l] - r_old[l] as i64 + r_new[l] as i64 + r_f1[l] as i64 + r_f2[l] as i64
+                            - r_a[l] as i64 - r_b[l] as i64)
+                    })
+                    .sum();
+                let w = self.weight as i64 - inst.weight(f1) as i64 - inst.weight(f2) as i64
+                    + inst.weight(add_a) as i64 + inst.weight(add_b) as i64;
+                Eval { violation, weight: w }
+            }
         }
+    }
+
+    /// Tree neighbours of `x`, as (neighbour, tree edge) pairs. Cost: O(deg(x)).
+    pub fn tree_neighbours(&self, x: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.instance.neighbours(x).iter().copied().filter(move |&(_, e)| self.in_edges.contains(e))
     }
 
     /// The unique tree edge of leaf `x`. Precondition: tree_deg\[x\] == 1.
@@ -197,16 +226,71 @@ impl Solution {
 
     /// Edges of the instance that are not in the tree.
     pub fn edges_out(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.instance.e).filter(move |&e| !self.in_edges.contains(e))
+        (0..self.instance.p).filter(move |&e| !self.in_edges.contains(e))
     }
 
-    /// Edges crossing the cut (tree, rest): exactly one endpoint in the tree,
-    /// i.e. the edges that `add_leaf` accepts. Each such edge is yielded once.
-    /// Cost: O(sum of degrees of the tree nodes) instead of O(|E|).
+    /// Edges with exactly one endpoint in the tree (the ones add_leaf accepts).
+    /// Only looks at the neighbours of tree nodes, not at all the edges.
     pub fn tree_frontier(&self) -> impl Iterator<Item = usize> + '_ {
         self.in_nodes.as_slice().iter().flat_map(move |&v| {
             self.instance.neighbours(v).iter().filter(move |&&(w, _)| !self.in_nodes.contains(w)).map(|&(_, e)| e)
         })
+    }
+
+    /// Tree edges on the path between tree nodes `a` and `b`. Cost: O(sum of degrees of the tree nodes).
+    pub fn tree_path(&self, a: usize, b: usize) -> Vec<usize> {
+        let mut parent: HashMap<usize, (usize, usize)> = HashMap::from([(a, (a, usize::MAX))]); // node -> (prev, edge)
+        let mut stack = vec![a];
+        while let Some(x) = stack.pop() {
+            if x == b {
+                break;
+            }
+            for &(y, e) in self.instance.neighbours(x) {
+                if self.in_edges.contains(e) && !parent.contains_key(&y) {
+                    parent.insert(y, (x, e));
+                    stack.push(y);
+                }
+            }
+        }
+        let mut path = vec![];
+        let mut x = b;
+        while x != a {
+            let (p, e) = parent[&x];
+            path.push(e);
+            x = p;
+        }
+        path
+    }
+
+    /// True if `mv` can be applied: the result is still a tree with the same number of nodes.
+    pub fn is_valid(&self, mv: Move) -> bool {
+        match mv {
+            Move::LeafSwap { leaf, add_edge } => {
+                let Edge { u, v, .. } = *self.instance.edge(add_edge);
+                self.tree_deg[leaf] == 1 && u != leaf && v != leaf && self.contains_node(u) != self.contains_node(v)
+            }
+            Move::EdgeExchange { remove, insert } => {
+                let Edge { u, v, .. } = *self.instance.edge(insert);
+                self.contains_edge(remove)
+                    && !self.contains_edge(insert)
+                    && self.contains_node(u)
+                    && self.contains_node(v)
+                    && self.tree_path(u, v).contains(&remove)
+            }
+            Move::NodeSwap { old, new, add_a, add_b } => {
+                if self.tree_deg[old] != 2 || self.contains_node(new) || add_a == add_b {
+                    return false;
+                }
+                let (ea, eb) = (self.instance.edge(add_a), self.instance.edge(add_b));
+                if !(ea.u == new || ea.v == new) || !(eb.u == new || eb.v == new) {
+                    return false;
+                }
+                let (a, b) = (ea.other(new), eb.other(new));
+                let mut nbrs = self.tree_neighbours(old).map(|(y, _)| y);
+                let (y1, y2) = (nbrs.next().unwrap(), nbrs.next().unwrap());
+                (a, b) == (y1, y2) || (a, b) == (y2, y1)
+            }
+        }
     }
 
     pub fn is_feasible(&self) -> bool {

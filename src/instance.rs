@@ -8,10 +8,15 @@ pub struct Edge {
     pub w: u64,
 }
 
+impl Edge {
+    /// The endpoint of the edge that is not `x`.
+    pub fn other(&self, x: usize) -> usize { if self.u == x { self.v } else { self.u } }
+}
+
 pub struct Instance {
     pub name: String, // file name without path or extension
     pub n: usize,     // number of vertices
-    pub e: usize,     // number of edges
+    pub p: usize,     // number of edges
     pub k: usize,     // number of nodes to be spanned
     pub m: usize,     // number of ressources
 
@@ -36,7 +41,7 @@ impl Instance {
 
         // Parameters
         let n = next()? as usize;
-        let e = next()? as usize;
+        let p = next()? as usize;
         let k = next()? as usize;
         let m = next()? as usize;
 
@@ -47,11 +52,11 @@ impl Instance {
         }
 
         // edge parsing
-        let mut edges: Vec<Edge> = vec![Edge { u: 0, v: 0, w: 0 }; e as usize];
-        let mut edge_res: Vec<u64> = vec![0; e * m];
+        let mut edges: Vec<Edge> = vec![Edge { u: 0, v: 0, w: 0 }; p];
+        let mut edge_res: Vec<u64> = vec![0; p * m];
         let mut adj: Vec<Vec<(usize, usize)>> = vec![vec![]; n as usize];
 
-        for i in 0..e {
+        for i in 0..p {
             let ui = next()? as usize - 1;
             let vi = next()? as usize - 1;
             let wi = next()? as u64;
@@ -67,7 +72,7 @@ impl Instance {
 
         let name = file_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
 
-        Ok(Self { name, n, e, k, m, edges, node_res, edge_res, adj })
+        Ok(Self { name, n, p, k, m, edges, node_res, edge_res, adj })
     }
 
     // nodes
@@ -80,4 +85,13 @@ impl Instance {
     pub fn weight(&self, e: usize) -> u64 { self.edges[e].w }
     pub fn edge_res(&self, e: usize) -> &[u64] { &self.edge_res[e * self.m..(e + 1) * self.m] }
     pub fn iter_edges(&self) -> impl Iterator<Item = (usize, &Edge)> { self.edges.iter().enumerate() }
+
+    /// Normalisation constants: (mean edge weight, mean edge use of each resource, at least 1).
+    pub fn means(&self) -> (f64, Vec<f64>) {
+        let w_mean = self.edges.iter().map(|e| e.w as f64).sum::<f64>() / self.p as f64;
+        let res_mean = (0..self.m)
+            .map(|l| ((0..self.p).map(|e| self.edge_res(e)[l] as f64).sum::<f64>() / self.p as f64).max(1.0))
+            .collect();
+        (w_mean, res_mean)
+    }
 }

@@ -120,7 +120,7 @@ fn best_candidate(candidates: &[Candidate]) -> usize {
         .2
 }
 
-/// Random candidate from the RCL: score <= c_min + alpha (c_max − c_min).
+/// Random candidate from the RCL: score <= c_min + alpha (c_max - c_min).
 /// The RCL is built within the non-violating candidates if there are any,
 fn rcl_candidate(candidates: &[Candidate], alpha: f64, rng: &mut impl Rng) -> usize {
     let safe = candidates.iter().any(|c| !c.0);
@@ -137,15 +137,15 @@ fn rcl_candidate(candidates: &[Candidate], alpha: f64, rng: &mut impl Rng) -> us
 impl Construction for Greedy {
     fn construct(&self, inst: &Rc<Instance>, rng: &mut impl Rng) -> Solution {
         // Normalisation: mean edge weight and mean edge use of each resource
-        let w_mean = inst.edges.iter().map(|e| e.w as f64).sum::<f64>() / inst.e as f64;
+        let w_mean = inst.edges.iter().map(|e| e.w as f64).sum::<f64>() / inst.p as f64;
         let mut res_mean = vec![0.0; inst.m];
-        for e in 0..inst.e {
+        for e in 0..inst.p {
             for (l, &r) in inst.edge_res(e).iter().enumerate() {
                 res_mean[l] += r as f64;
             }
         }
         for r in &mut res_mean {
-            *r = (*r / inst.e as f64).max(1.0); // avoid dividing by 0
+            *r = (*r / inst.p as f64).max(1.0); // avoid dividing by 0
         }
 
         // Grow from each promising root, keep complete feasible trees first, then lowest weight
