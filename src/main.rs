@@ -14,7 +14,6 @@ use k_subtree_problem::{
     construction::{
         Construction,
         beamsearch::{BeamSearch, resource_heuristic},
-        grasp::Grasp,
         greedy::Greedy,
     },
     instance::Instance,
@@ -22,9 +21,9 @@ use k_subtree_problem::{
         Neighborhood,
         local_search::local_search,
         neighborhoods::{EdgeExchangeNb, LeafSwapNb, NodeSwapNb},
-        simulated_annealing::SimulatedAnnealing,
         vnd::vnd,
     },
+    metaheuristic::{grasp::Grasp, simulated_annealing::SimulatedAnnealing},
     solution::Solution,
 };
 
@@ -40,7 +39,7 @@ fn save(sol: &Solution, out_dir: &Path) {
 }
 
 fn greedy_solution(inst: &Rc<Instance>) -> Solution {
-    Greedy { lambda: 1.0, n_roots: 10, alpha: 0.0 }.construct(inst, &mut rand::rng())
+    Greedy { n_roots: 10, alpha: 0.0 }.construct(inst, &mut rand::rng())
 }
 
 fn all_neighborhoods() -> Vec<Box<dyn Neighborhood>> {
@@ -52,14 +51,14 @@ fn all_neighborhoods() -> Vec<Box<dyn Neighborhood>> {
 /// Deterministic greedy.
 fn run_greedy(input: &Path, out_dir: &Path, n_roots: usize) {
     let inst = load(input);
-    let sol = Greedy { lambda: 1.0, n_roots, alpha: 0.0 }.construct(&inst, &mut rand::rng());
+    let sol = Greedy { n_roots, alpha: 0.0 }.construct(&inst, &mut rand::rng());
     save(&sol, out_dir);
 }
 
 /// Randomized greedy: best of `runs` runs.
 fn run_randomized_greedy(input: &Path, out_dir: &Path, alpha: f64, runs: usize) {
     let inst = load(input);
-    let greedy = Greedy { lambda: 1.0, n_roots: 10, alpha };
+    let greedy = Greedy { n_roots: 10, alpha };
     let mut rng = rand::rng();
     // complete trees first, then (violation, weight)
     let sol = (0..runs).map(|_| greedy.construct(&inst, &mut rng)).min_by_key(|s| (s.size() < inst.k, s.eval())).unwrap();
@@ -97,7 +96,7 @@ fn run_vnd(input: &Path, out_dir: &Path) {
 /// GRASP: `iterations` x (randomized greedy + VND).
 fn run_grasp(input: &Path, out_dir: &Path, alpha: f64, iterations: usize) {
     let inst = load(input);
-    let greedy = Greedy { lambda: 1.0, n_roots: 10, alpha };
+    let greedy = Greedy { n_roots: 10, alpha };
     let sol = Grasp { greedy, iterations }.construct(&inst, &mut rand::rng());
     save(&sol, out_dir);
 }

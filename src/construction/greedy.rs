@@ -10,7 +10,6 @@ use crate::solution::Solution;
 /// - `alpha == 0`: deterministic, each step adds the best candidate.
 /// - `alpha > 0`: randomized, each step picks at random from the RCL.
 pub struct Greedy {
-    pub lambda: f64,    // weight vs resource trade-off
     pub n_roots: usize, // number of roots tried
     pub alpha: f64,     // degree of randomization: 0 = greedy, 1 = uniform
 }
@@ -39,7 +38,7 @@ impl Greedy {
             gain += (node_res[l] as f64 - edge_res[l] as f64) / res_mean[l];
         }
 
-        cost - self.lambda * gain
+        cost - gain
     }
 
     /// The `n_roots` most promising roots.
@@ -53,7 +52,7 @@ impl Greedy {
                 .iter()
                 .map(|&(v, e)| self.score(inst, w_mean, res_mean, e, v))
                 .fold(f64::INFINITY, f64::min); // isolated node: +inf, ranked last
-            first - self.lambda * own
+            first - own
         };
 
         let mut roots: Vec<(f64, usize)> = (0..inst.n).map(|r| (root_score(r), r)).collect();

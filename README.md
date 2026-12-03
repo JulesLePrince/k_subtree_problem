@@ -37,6 +37,3 @@ Parameters are positional, so to change the second one you have to give the firs
 - `metaheuristic/`: methods built on top of the two folders above: `grasp.rs` (randomized greedy + VND, repeated) and `simulated_annealing.rs`.
 - `main.rs`: one small `run_*` function per method, and the command-line parsing.
 
-A solution is compared on `(violation, weight)`: a feasible tree always beats an infeasible one, then lighter is better.
-
-`examples/` holds the scripts we used for the experiments and parameter tuning (`solve.rs`, `sa_cooling.rs`, ...), and `tests/` has a few sanity checks (`cargo test`).
